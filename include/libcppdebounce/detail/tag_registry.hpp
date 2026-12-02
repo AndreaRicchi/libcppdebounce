@@ -34,30 +34,48 @@ class TagRegistry {
    * @brief Schedules @p callback under @p tag after @p delay.
    * With kReplace a queued predecessor is cancelled (a running one finishes
    * but no longer owns the tag); with kKeep nothing is scheduled.
+   * If this throws, the tag and its predecessor are left as they were.
    * @return The new task id, or Scheduler::K_NO_TASK when kKeep applied.
    */
   auto schedule(const std::string& tag, std::chrono::milliseconds delay,
                 const Callback& callback, OnExisting on_existing) -> TaskId {
     auto& scheduler = Scheduler::instance();
-    std::scoped_lock lock(mutex_);
 
-    auto it = operations_.find(tag);
-    if (it != operations_.end()) {
-      if (on_existing == OnExisting::kKeep) {
-        return Scheduler::K_NO_TASK;
+    // Declared before the lock so that neither the new task, if scheduling
+    // fails, nor the predecessor is destroyed while the lock is held: both
+    // own a user callable whose destructor may call back into the library.
+    Scheduler::Task task;
+    TaskId replaced = Scheduler::K_NO_TASK;
+    TaskId id = Scheduler::K_NO_TASK;
+    {
+      std::scoped_lock lock(mutex_);
+
+      auto it = operations_.find(tag);
+      if (it != operations_.end()) {
+        if (on_existing == OnExisting::kKeep) {
+          return Scheduler::K_NO_TASK;
+        }
+        replaced = it->second;
       }
-      scheduler.cancel(it->second, /*wait=*/false);
+
+      // The task learns its own id through `own_id`, which is filled in
+      // below before the lock is released; the task reads it only under that
+      // lock. The predecessor is cancelled only once the new task is queued,
+      // so a failure up to that point changes nothing.
+      auto own_id = std::make_shared<TaskId>(Scheduler::K_NO_TASK);
+      task = [this, tag, own_id, callback]() -> void {
+        run(tag, own_id, callback);
+      };
+      id = scheduler.schedule(delay, std::move(task));
+      *own_id = id;
+      operations_[tag] = id;
     }
 
-    // The task learns its own id through `own_id`, which is filled in below
-    // before the lock is released; the task reads it only under that lock.
-    auto own_id = std::make_shared<TaskId>(Scheduler::K_NO_TASK);
-    const TaskId id =
-        scheduler.schedule(delay, [this, tag, own_id, callback]() -> void {
-          run(tag, own_id, callback);
-        });
-    *own_id = id;
-    operations_[tag] = id;
+    // A predecessor that starts before this point skips its callback: run()
+    // sees that the tag no longer names it.
+    if (replaced != Scheduler::K_NO_TASK) {
+      scheduler.cancel(replaced, /*wait=*/false);
+    }
     return id;
   }
 

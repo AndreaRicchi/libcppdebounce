@@ -7,8 +7,10 @@
 #include <exception>
 #include <functional>
 #include <future>
+#include <memory>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "libcppdebounce/detail/scheduler.hpp"
@@ -19,6 +21,31 @@
 using cppdebounce::Debounce;
 
 using namespace std::chrono_literals;
+
+namespace {
+
+// A callable whose copy constructor throws once it has been armed.
+class ThrowsOnCopy {
+ public:
+  explicit ThrowsOnCopy(std::shared_ptr<std::atomic<bool>> armed)
+      : armed_(std::move(armed)) {}
+  ThrowsOnCopy(const ThrowsOnCopy& other) : armed_(other.armed_) {
+    if (*armed_) {
+      throw std::runtime_error("copy failed");
+    }
+  }
+  ThrowsOnCopy(ThrowsOnCopy&&) = default;
+  auto operator=(const ThrowsOnCopy&) -> ThrowsOnCopy& = delete;
+  auto operator=(ThrowsOnCopy&&) -> ThrowsOnCopy& = default;
+  ~ThrowsOnCopy() = default;
+
+  void operator()() const {}
+
+ private:
+  std::shared_ptr<std::atomic<bool>> armed_;
+};
+
+}  // namespace
 
 class DebounceTest : public ::testing::Test {
  protected:
@@ -212,6 +239,22 @@ TEST_F(DebounceTest, ThrowingCallbackReachesErrorHandler) {
   auto error = caught.get_future();
   ASSERT_EQ(error.wait_for(K_SYNC_TIMEOUT), std::future_status::ready);
   EXPECT_THROW(std::rethrow_exception(error.get()), std::runtime_error);
+}
+
+TEST_F(DebounceTest, FailedRescheduleKeepsPreviousOperation) {
+  std::atomic<bool> first_ran{false};
+  Debounce::debounce("rollback_tag", 100ms,
+                     [&]() -> void { first_ran = true; });
+
+  auto armed = std::make_shared<std::atomic<bool>>(false);
+  const Debounce::DebounceCallback failing{ThrowsOnCopy{armed}};
+  *armed = true;
+
+  EXPECT_THROW(Debounce::debounce("rollback_tag", 100ms, failing),
+               std::runtime_error);
+
+  EXPECT_TRUE(wait_for_true(first_ran))
+      << "A failed debounce() must leave the previous operation scheduled";
 }
 
 TEST_F(DebounceTest, ConcurrentExpiryAndRescheduleDoesNotDeadlock) {
