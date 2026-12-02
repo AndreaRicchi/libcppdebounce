@@ -39,5 +39,6 @@ endfunction()
 
 add_gtest(throttle_test)
 add_gtest(debounce_test)
+add_gtest(scheduler_test)
 
 add_folders(Test)
