@@ -55,6 +55,22 @@ jobs:
       with:
         extra_args: clang-tidy --all-files --show-diff-on-failure
 
+  sanitize:
+    needs: [lint]
+    runs-on: ubuntu-24.04
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Configure
+      run: cmake --preset host-tsan
+
+    - name: Build
+      run: cmake --build --preset host-tsan
+
+    - name: Test
+      run: ctest --preset host-tsan -j 2
+
   docs:
     needs: [lint]
     runs-on: ubuntu-24.04
@@ -74,7 +90,7 @@ jobs:
         path: build/docs/html
 
   deploy-docs:
-    needs: [test, docs]
+    needs: [test, sanitize, docs]
     runs-on: ubuntu-24.04
 
     if: github.ref == 'refs/heads/main'
