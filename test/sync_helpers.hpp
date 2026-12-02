@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <thread>
 
 // Bounded waits for test assertions, so tests block on the event they expect
@@ -27,6 +28,19 @@ inline auto wait_for_count(const std::atomic<int>& counter, int expected,
     -> bool {
   const auto deadline = std::chrono::steady_clock::now() + timeout;
   while (counter < expected) {
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return false;
+    }
+    std::this_thread::sleep_for(K_SYNC_POLL);
+  }
+  return true;
+}
+
+inline auto wait_for_condition(
+    const std::function<bool()>& condition,
+    std::chrono::milliseconds timeout = K_SYNC_TIMEOUT) -> bool {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (!condition()) {
     if (std::chrono::steady_clock::now() >= deadline) {
       return false;
     }
