@@ -118,7 +118,8 @@ cmake --build --preset host-debug
 ctest --preset host-debug
 ```
 
-`host-release` is also available, and `host-tsan` builds and runs the tests
-under ThreadSanitizer. Tests and examples are built only when this
-project is the top-level project; consumers pulling it in with FetchContent get
-the library alone.
+`host-release` is also available. `host-tsan` builds and runs the tests under
+ThreadSanitizer, `host-asan` under AddressSanitizer and
+UndefinedBehaviorSanitizer. Tests and examples are built only when this project
+is the top-level project; consumers pulling it in with FetchContent get the
+library alone.
