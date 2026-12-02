@@ -5,7 +5,7 @@ if(PROJECT_IS_TOP_LEVEL)
   set_property(CACHE CMAKE_INSTALL_INCLUDEDIR PROPERTY TYPE PATH)
 endif()
 
-# Project is configured with no languages, so tell GNUInstallDirs the lib dir
+# Header-only: nothing decides between lib and lib64, so fix the lib dir
 set(CMAKE_INSTALL_LIBDIR
     lib
     CACHE PATH "")

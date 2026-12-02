@@ -18,8 +18,7 @@ auto main() -> int {
   onSearchInput("Hello three");
   onSearchInput("Hello four");
 
-  // Keep main alive briefly to prove on_after from the *cancelled* action never
-  // runs
+  // Give the debounced call time to fire: only the last input is searched.
   std::this_thread::sleep_for(std::chrono::milliseconds(2500));
 
   return 0;
