@@ -42,3 +42,82 @@ FetchContent_MakeAvailable(cppdebounce)
 
 target_link_libraries(<target> <PRIVATE|PUBLIC|INTERFACE> cppdebounce::cppdebounce)
 ```
+
+Both classes live in the `cppdebounce` namespace.
+
+---
+
+## API
+
+### Debounce
+
+```cpp
+#include "libcppdebounce/debounce.hpp"
+
+// Runs the callback once no call for "search" has arrived for 300 ms.
+// Calling again with the same tag restarts the delay.
+cppdebounce::Debounce::debounce("search", std::chrono::milliseconds(300),
+                                []() { run_search(); });
+
+cppdebounce::Debounce::cancel("search");      // true if it had not fired yet
+cppdebounce::Debounce::is_pending("search");  // true until the callback finished
+```
+
+### Throttle
+
+```cpp
+#include "libcppdebounce/throttle.hpp"
+
+// Runs on_execute now and ignores further calls for "save" for 1 s.
+// on_after (optional) runs when the window closes.
+bool ignored = cppdebounce::Throttle::throttle(
+    "save", std::chrono::seconds(1), []() { save(); }, []() { flush(); });
+
+cppdebounce::Throttle::cancel("save");     // closes the window early
+cppdebounce::Throttle::is_active("save");  // true until on_after finished
+```
+
+`cancel()` returns `true` when it removed an operation that had not started.
+In every case, once `cancel()` returns no callback for that tag is running
+(unless `cancel()` was called from inside that callback).
+
+### Errors
+
+```cpp
+cppdebounce::set_error_handler([](std::exception_ptr error) {
+  // Called on the scheduler thread for any callback that throws.
+});
+```
+
+Without a handler an exception escaping a callback calls `std::terminate()`.
+An exception thrown by Throttle's `on_execute` propagates to the caller and
+leaves the tag free.
+
+---
+
+## Threading model
+
+- All Debounce callbacks and Throttle `on_after` callbacks run on one internal
+  scheduler thread, one at a time, in deadline order. Keep them short and never
+  block inside one waiting for another callback.
+- Throttle's `on_execute` runs synchronously on the calling thread.
+- Everything captured by a callback must stay alive until the callback has
+  finished or `cancel()` has returned.
+- Tags are process-wide: two components using the same tag string share one
+  operation.
+- At process exit the scheduler thread is joined; operations still queued are
+  dropped and never run.
+
+---
+
+## Building
+
+```sh
+cmake --preset host-debug
+cmake --build --preset host-debug
+ctest --preset host-debug
+```
+
+`host-release` is also available. Tests and examples are built only when this
+project is the top-level project; consumers pulling it in with FetchContent get
+the library alone.
