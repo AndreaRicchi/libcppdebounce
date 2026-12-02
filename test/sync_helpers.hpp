@@ -1,0 +1,36 @@
+#pragma once
+
+#include <atomic>
+#include <chrono>
+#include <thread>
+
+// Bounded waits for test assertions, so tests block on the event they expect
+// instead of sleeping for a guessed duration.
+constexpr auto K_SYNC_TIMEOUT = std::chrono::seconds(5);
+constexpr auto K_SYNC_POLL = std::chrono::milliseconds(1);
+
+inline auto wait_for_true(const std::atomic<bool>& flag,
+                          std::chrono::milliseconds timeout = K_SYNC_TIMEOUT)
+    -> bool {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (!flag) {
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return false;
+    }
+    std::this_thread::sleep_for(K_SYNC_POLL);
+  }
+  return true;
+}
+
+inline auto wait_for_count(const std::atomic<int>& counter, int expected,
+                           std::chrono::milliseconds timeout = K_SYNC_TIMEOUT)
+    -> bool {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (counter < expected) {
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return false;
+    }
+    std::this_thread::sleep_for(K_SYNC_POLL);
+  }
+  return true;
+}
