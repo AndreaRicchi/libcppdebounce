@@ -38,6 +38,12 @@ target_include_directories(
 
 target_compile_features(${PROJECT_NAME}_${PROJECT_NAME} INTERFACE cxx_std_17)
 
+# The headers use std::thread: consumers must link the threads library
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+find_package(Threads REQUIRED)
+target_link_libraries(${PROJECT_NAME}_${PROJECT_NAME}
+                      INTERFACE Threads::Threads)
+
 # ---- Install rules ----
 
 if(NOT CMAKE_SKIP_INSTALL_RULES)
