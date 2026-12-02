@@ -6,10 +6,14 @@
 #include <chrono>
 #include <exception>
 #include <future>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
+
+#include "sync_helpers.hpp"
 
 using cppdebounce::detail::Scheduler;
 using namespace std::chrono_literals;
@@ -78,6 +82,21 @@ TEST_F(SchedulerTest, CancelQueuedTaskReturnsTrueAndTaskNeverRuns) {
 
   std::this_thread::sleep_for(150ms);
   EXPECT_FALSE(ran) << "A cancelled task must never run";
+}
+
+TEST_F(SchedulerTest, CancelDestroysTaskOutsideLock) {
+  std::atomic<bool> destroyed{false};
+  auto guard = std::make_shared<RunsOnDestroy>([&]() -> void {
+    static_cast<void>(scheduler().is_pending(Scheduler::K_NO_TASK));
+    destroyed = true;
+  });
+
+  const auto id =
+      scheduler().schedule(1h, [guard = std::move(guard)]() -> void {});
+
+  EXPECT_TRUE(scheduler().cancel(id, /*wait=*/false));
+  EXPECT_TRUE(destroyed)
+      << "The task's destructor may call back into the scheduler";
 }
 
 TEST_F(SchedulerTest, CancelUnknownTaskReturnsFalse) {

@@ -4,6 +4,24 @@
 #include <chrono>
 #include <functional>
 #include <thread>
+#include <utility>
+
+// Runs an action from its destructor. Captured by a callback through a
+// shared_ptr, it stands in for a user object whose destructor calls back into
+// the library when the callback is destroyed.
+class RunsOnDestroy {
+ public:
+  explicit RunsOnDestroy(std::function<void()> action)
+      : action_(std::move(action)) {}
+  RunsOnDestroy(const RunsOnDestroy&) = delete;
+  RunsOnDestroy(RunsOnDestroy&&) = delete;
+  auto operator=(const RunsOnDestroy&) -> RunsOnDestroy& = delete;
+  auto operator=(RunsOnDestroy&&) -> RunsOnDestroy& = delete;
+  ~RunsOnDestroy() { action_(); }
+
+ private:
+  std::function<void()> action_;
+};
 
 // Bounded waits for test assertions, so tests block on the event they expect
 // instead of sleeping for a guessed duration.

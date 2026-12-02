@@ -257,6 +257,33 @@ TEST_F(DebounceTest, FailedRescheduleKeepsPreviousOperation) {
       << "A failed debounce() must leave the previous operation scheduled";
 }
 
+TEST_F(DebounceTest, CallbackDestructorMayCallLibraryOnCancel) {
+  auto guard = std::make_shared<RunsOnDestroy>([]() -> void {
+    Debounce::debounce("guard_other_tag", 1h, []() -> void {});
+  });
+  Debounce::debounce("guard_tag", 1h, [guard]() -> void {});
+  guard.reset();
+
+  EXPECT_TRUE(Debounce::cancel("guard_tag"));
+  EXPECT_TRUE(Debounce::is_pending("guard_other_tag"))
+      << "cancel() destroys the callback, whose destructor may use the library";
+}
+
+TEST_F(DebounceTest, CallbackDestructorMayCallLibraryOnReplace) {
+  std::atomic<bool> destroyed{false};
+  auto guard = std::make_shared<RunsOnDestroy>([&]() -> void {
+    static_cast<void>(Debounce::is_pending("guard_tag"));
+    destroyed = true;
+  });
+  Debounce::debounce("guard_tag", 1h, [guard]() -> void {});
+  guard.reset();
+
+  Debounce::debounce("guard_tag", 1h, []() -> void {});
+  EXPECT_TRUE(destroyed)
+      << "Replacing an operation destroys its callback, whose destructor may "
+         "use the library";
+}
+
 TEST_F(DebounceTest, ConcurrentExpiryAndRescheduleDoesNotDeadlock) {
   hammer_without_deadlock([]() -> void {
     Debounce::debounce("deadlock_tag", 0ms, []() -> void {});

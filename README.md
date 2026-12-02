@@ -103,6 +103,10 @@ leaves the tag free.
 - Throttle's `on_execute` runs synchronously on the calling thread.
 - Everything captured by a callback must stay alive until the callback has
   finished or `cancel()` has returned.
+- A callback and what it captured are destroyed with no library lock held: on
+  the scheduler thread once it has run, or on the thread that cancelled or
+  replaced it if it never ran. A destructor that runs there may call back into
+  the library.
 - Tags are process-wide: two components using the same tag string share one
   operation.
 - At process exit the scheduler thread is joined; operations still queued are

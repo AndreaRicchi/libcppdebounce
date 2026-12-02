@@ -25,6 +25,10 @@ namespace detail {
  * process tears down statics, so no task can outlive the library's state;
  * tasks still queued at that point are dropped.
  *
+ * A task object is destroyed with no scheduler lock held: on the scheduler
+ * thread once it has run, on the cancelling thread if it never ran, or during
+ * static destruction if it was dropped.
+ *
  * A task that throws is reported to the error handler installed with
  * set_error_handler(); without one, std::terminate() is called.
  */
@@ -50,10 +54,13 @@ class Scheduler {
   auto operator=(Scheduler&&) -> Scheduler& = delete;
 
   ~Scheduler() {
+    // Destroyed last, once the lock is free and the thread is gone: a dropped
+    // task owns a user callable whose destructor may call back in.
+    decltype(queue_) dropped;
     {
       std::scoped_lock lock(mutex_);
       stop_ = true;
-      queue_.clear();
+      dropped.swap(queue_);
       deadlines_.clear();
     }
     wake_cv_.notify_all();
@@ -97,10 +104,14 @@ class Scheduler {
    * wait = true.
    */
   auto cancel(TaskId id, bool wait) -> bool {
+    // Declared before the lock, so the removed task is destroyed after the
+    // lock is released: it owns a user callable whose destructor may call
+    // back in.
+    decltype(queue_)::node_type removed;
     std::unique_lock<std::mutex> lock(mutex_);
     auto it = deadlines_.find(id);
     if (it != deadlines_.end()) {
-      queue_.erase(std::make_pair(it->second, id));
+      removed = queue_.extract(std::make_pair(it->second, id));
       deadlines_.erase(it);
       wake_cv_.notify_one();
       return true;
