@@ -45,6 +45,17 @@
         "CMAKE_CXX_FLAGS": "-fsanitize=thread -g -O1",
         "CPPDEBOUNCE_EXAMPLE": "OFF"
       }
+    },
+    {
+      "name": "host-asan",
+      "displayName": "Host AddressSanitizer",
+      "description": "Debug build of the tests under ASan and UBSan",
+      "inherits": "host-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g -O1",
+        "CPPDEBOUNCE_EXAMPLE": "OFF"
+      }
     }
   ],
   "buildPresets": [
@@ -59,6 +70,10 @@
     {
       "name": "host-tsan",
       "configurePreset": "host-tsan"
+    },
+    {
+      "name": "host-asan",
+      "configurePreset": "host-asan"
     }
   ],
   "testPresets": [
@@ -93,6 +108,16 @@
       },
       "environment": {
         "TSAN_OPTIONS": "detect_deadlocks=1 second_deadlock_stack=1"
+      }
+    },
+    {
+      "name": "host-asan",
+      "configurePreset": "host-asan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
       }
     }
   ]
