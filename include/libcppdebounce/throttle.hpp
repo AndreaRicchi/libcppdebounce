@@ -1,13 +1,10 @@
 #pragma once
 
 #include <chrono>
-#include <condition_variable>
 #include <functional>
-#include <memory>
-#include <mutex>
 #include <string>
-#include <thread>
-#include <unordered_map>
+
+#include "libcppdebounce/detail/tag_registry.hpp"
 
 namespace cppdebounce {
 
@@ -15,23 +12,21 @@ namespace cppdebounce {
  * @brief Throttle
  * First call is executed immediately,
  * all subsequent calls are ignored for a fixed time interval.
+ *
+ * on_execute runs synchronously on the caller's thread; an exception it
+ * throws propagates to the caller and leaves the tag free. on_after runs on
+ * the library's single scheduler thread: keep it short and never block inside
+ * it waiting for another callback. An exception escaping on_after is passed
+ * to the handler installed with set_error_handler().
  */
 class Throttle {
  public:
   using ThrottleCallback = std::function<void()>;
 
-  struct ThrottleOperation {
-    std::mutex mtx;
-    std::condition_variable cv;
-    bool is_cancelled = false;
-    ThrottleCallback on_after;
-
-    explicit ThrottleOperation(ThrottleCallback callback)
-        : on_after(std::move(callback)) {}
-  };
-
   /**
    * @brief Throttles execution based on a tag and duration.
+   * The tag stays throttled until duration has elapsed and on_after, if any,
+   * has completed.
    * @param tag Unique identifier for the operation.
    * @param duration Time to ignore subsequent calls.
    * @param on_execute Function to run immediately.
@@ -42,117 +37,52 @@ class Throttle {
                        std::chrono::milliseconds duration,
                        const ThrottleCallback& on_execute,
                        const ThrottleCallback& on_after = nullptr) -> bool {
-    std::unique_lock<std::mutex> lock(_global_mutex);
-
-    if (_operations.find(tag) != _operations.end()) {
+    const auto id = registry_.schedule(tag, duration, on_after,
+                                       detail::TagRegistry::OnExisting::kKeep);
+    if (id == detail::Scheduler::K_NO_TASK) {
       return true;
     }
 
-    auto op_context = std::make_shared<ThrottleOperation>(on_after);
-    _operations[tag] = op_context;
-
-    lock.unlock();
-
-    auto execute_callback = on_execute;
-    if (execute_callback) {
-      execute_callback();
+    if (on_execute) {
+      try {
+        on_execute();
+      } catch (...) {
+        // A failing on_execute must not leave the tag throttled.
+        registry_.discard(tag, id);
+        throw;
+      }
     }
-
-    lock.lock();
-
-    std::thread([tag, duration, op_context]() {
-      std::unique_lock<std::mutex> op_lock(op_context->mtx);
-
-      bool cancelled = op_context->cv.wait_for(
-          op_lock, duration,
-          [&op_context] { return op_context->is_cancelled; });
-
-      if (cancelled) {
-        return;
-      }
-
-      op_lock.unlock();
-
-      {
-        std::scoped_lock global_lock(_global_mutex);
-
-        auto it = _operations.find(tag);
-        if (it != _operations.end() && it->second == op_context) {
-          _operations.erase(it);
-
-        } else {
-          return;
-        }
-      }
-
-      if (op_context->on_after) {
-        try {
-          op_context->on_after();
-        } catch (...) {  // NOLINT(bugprone-empty-catch)
-        }
-      }
-    }).detach();
-
     return false;
   }
 
   /**
-   * @brief Manually cancels a throttle operation.
+   * @brief Cancels the throttle window for the tag so the next call executes.
+   * on_after does not run if it has not started yet. When this returns, no
+   * on_after for the tag is executing (unless called from inside it).
    * @param tag Unique identifier for the operation.
-   * The on_after callback will NOT be executed.
+   * @return true if the window was open and on_after had not started.
    */
-  static auto cancel(const std::string& tag) -> void {
-    std::scoped_lock lock(_global_mutex);
-
-    auto it = _operations.find(tag);
-    if (it != _operations.end()) {
-      auto op_context = it->second;
-
-      _operations.erase(it);
-
-      {
-        std::scoped_lock op_lock(op_context->mtx);
-        op_context->is_cancelled = true;
-      }
-      op_context->cv.notify_one();
-    }
+  static auto cancel(const std::string& tag) -> bool {
+    return registry_.cancel(tag);
   }
 
   /**
    * @brief Checks whether the tag is currently throttled.
    * @param tag Unique identifier for the operation.
-   * @return true if calls with this tag are being ignored.
+   * @return true while the tag is throttled, including while on_after runs.
    */
   static auto is_active(const std::string& tag) -> bool {
-    std::scoped_lock lock(_global_mutex);
-    return _operations.find(tag) != _operations.end();
+    return registry_.contains(tag);
   }
 
   /**
-   * @brief Cancels every pending operation.
+   * @brief Cancels every active window.
    * Test-only helper for isolating test cases; not part of the supported API.
    */
-  static void reset_for_testing() {
-    std::scoped_lock lock(_global_mutex);
-    for (auto& [tag, op] : _operations) {
-      {
-        std::scoped_lock op_lock(op->mtx);
-        op->is_cancelled = true;
-      }
-      op->cv.notify_one();
-    }
-    _operations.clear();
-  }
+  static void reset_for_testing() { registry_.clear(); }
 
  private:
-  static std::unordered_map<std::string, std::shared_ptr<ThrottleOperation>>
-      _operations;
-  static std::mutex _global_mutex;
+  static inline detail::TagRegistry registry_;
 };
-
-inline std::unordered_map<std::string,
-                          std::shared_ptr<Throttle::ThrottleOperation>>
-    Throttle::_operations;
-inline std::mutex Throttle::_global_mutex;
 
 }  // namespace cppdebounce
