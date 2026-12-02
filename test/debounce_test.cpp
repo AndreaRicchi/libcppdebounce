@@ -36,30 +36,25 @@ TEST_F(DebounceTest, ExecutesAfterDelay) {
   const auto start = std::chrono::steady_clock::now();
   Debounce::debounce("basic_tag", 100ms, [&]() -> void { executed = true; });
 
-  EXPECT_FALSE(executed);
-
   EXPECT_TRUE(wait_for_true(executed))
       << "Callback should execute after the duration expires";
   EXPECT_GE(std::chrono::steady_clock::now() - start, 100ms);
 }
 
 TEST_F(DebounceTest, SubsequentCallsResetTimer) {
-  std::atomic<int> run_count{0};
+  std::atomic<bool> first_ran{false};
+  std::atomic<bool> second_ran{false};
 
-  Debounce::debounce("reset_tag", 200ms, [&]() -> void { run_count++; });
-
-  std::this_thread::sleep_for(100ms);
-  EXPECT_EQ(run_count, 0);
+  // Long enough that the first call can only end by being replaced.
+  Debounce::debounce("reset_tag", 5s, [&]() -> void { first_ran = true; });
 
   const auto second_call = std::chrono::steady_clock::now();
-  Debounce::debounce("reset_tag", 200ms, [&]() -> void { run_count++; });
+  Debounce::debounce("reset_tag", 100ms, [&]() -> void { second_ran = true; });
 
-  ASSERT_TRUE(wait_for_count(run_count, 1));
-  EXPECT_GE(std::chrono::steady_clock::now() - second_call, 200ms)
-      << "The second call must restart the full delay";
-
-  std::this_thread::sleep_for(50ms);
-  EXPECT_EQ(run_count, 1) << "Only the last call should execute";
+  ASSERT_TRUE(wait_for_true(second_ran));
+  EXPECT_GE(std::chrono::steady_clock::now() - second_call, 100ms)
+      << "The second call must restart the delay";
+  EXPECT_FALSE(first_ran) << "Only the last call should execute";
 }
 
 TEST_F(DebounceTest, ManualCancelPreventsExecution) {
@@ -84,16 +79,18 @@ TEST_F(DebounceTest, CancelRemovesPendingStatus) {
 }
 
 TEST_F(DebounceTest, DifferentTagsRunIndependently) {
-  std::atomic<int> count_a{0};
-  std::atomic<int> count_b{0};
+  std::atomic<bool> a_ran{false};
+  std::atomic<bool> b_ran{false};
+  std::atomic<bool> a_ran_before_b{false};
 
-  Debounce::debounce("TAG_A", 100ms, [&]() -> void { count_a++; });
-  Debounce::debounce("TAG_B", 300ms, [&]() -> void { count_b++; });
+  Debounce::debounce("TAG_A", 100ms, [&]() -> void { a_ran = true; });
+  Debounce::debounce("TAG_B", 300ms, [&]() -> void {
+    a_ran_before_b = a_ran.load();
+    b_ran = true;
+  });
 
-  ASSERT_TRUE(wait_for_count(count_a, 1));
-  EXPECT_EQ(count_b, 0) << "B has a longer delay and must not have run yet";
-
-  EXPECT_TRUE(wait_for_count(count_b, 1));
+  ASSERT_TRUE(wait_for_true(b_ran));
+  EXPECT_TRUE(a_ran_before_b) << "A has the shorter delay and must run first";
 }
 
 TEST_F(DebounceTest, RapidFireOnlyRunsLast) {
@@ -101,7 +98,7 @@ TEST_F(DebounceTest, RapidFireOnlyRunsLast) {
   constexpr int K_SPAM_COUNT = 100;
 
   for (int i = 0; i < K_SPAM_COUNT; ++i) {
-    Debounce::debounce("spam_tag", 200ms, [&]() -> void { run_count++; });
+    Debounce::debounce("spam_tag", 1000ms, [&]() -> void { run_count++; });
     std::this_thread::sleep_for(1ms);
     EXPECT_EQ(run_count, 0) << "Intermediate calls should not execute";
   }

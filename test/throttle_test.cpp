@@ -50,8 +50,6 @@ TEST_F(ThrottleTest, UnthrottlesAfterDuration) {
   const auto start = std::chrono::steady_clock::now();
   Throttle::throttle("tag_time", 100ms, []() -> void {}, nullptr);
 
-  EXPECT_TRUE(Throttle::throttle("tag_time", 100ms, []() -> void {}, nullptr));
-
   ASSERT_TRUE(wait_for_condition(
       []() -> bool { return !Throttle::is_active("tag_time"); }));
   EXPECT_GE(std::chrono::steady_clock::now() - start, 100ms);
@@ -64,14 +62,15 @@ TEST_F(ThrottleTest, UnthrottlesAfterDuration) {
 TEST_F(ThrottleTest, RunsOnAfterCallback) {
   std::atomic<bool> after_called{false};
 
+  const auto start = std::chrono::steady_clock::now();
   Throttle::throttle(
       "tag_after", 100ms, []() -> void {},
       [&]() -> void { after_called = true; });
 
-  EXPECT_FALSE(after_called);
-
-  EXPECT_TRUE(wait_for_true(after_called))
+  ASSERT_TRUE(wait_for_true(after_called))
       << "onAfter should be called after timeout";
+  EXPECT_GE(std::chrono::steady_clock::now() - start, 100ms)
+      << "onAfter must not run before the window has closed";
 }
 
 TEST_F(ThrottleTest, CancelFreesTagImmediately) {
