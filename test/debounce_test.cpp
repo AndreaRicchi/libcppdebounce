@@ -4,10 +4,17 @@
 
 #include <atomic>
 #include <chrono>
+#include <exception>
+#include <functional>
+#include <future>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
+#include "libcppdebounce/detail/scheduler.hpp"
+
 #include "deadlock_hammer.hpp"
+#include "sync_helpers.hpp"
 
 using cppdebounce::Debounce;
 
@@ -17,7 +24,10 @@ class DebounceTest : public ::testing::Test {
  protected:
   void SetUp() override { Debounce::reset_for_testing(); }
 
-  void TearDown() override { Debounce::reset_for_testing(); }
+  void TearDown() override {
+    Debounce::reset_for_testing();
+    cppdebounce::set_error_handler({});
+  }
 };
 
 TEST_F(DebounceTest, ExecutesAfterDelay) {
@@ -102,6 +112,111 @@ TEST_F(DebounceTest, RapidFireOnlyRunsLast) {
 
   EXPECT_EQ(run_count, 1)
       << "Even after 100 rapid calls, only the final one should execute";
+}
+
+TEST_F(DebounceTest, CancelReturnsTrueOnlyForPendingOperation) {
+  Debounce::debounce("bool_tag", 500ms, []() -> void {});
+
+  EXPECT_TRUE(Debounce::cancel("bool_tag"));
+  EXPECT_FALSE(Debounce::cancel("bool_tag")) << "Nothing left to cancel";
+  EXPECT_FALSE(Debounce::cancel("never_scheduled"));
+}
+
+TEST_F(DebounceTest, ZeroDurationRunsCallback) {
+  std::atomic<bool> executed{false};
+
+  Debounce::debounce("zero_tag", 0ms, [&]() -> void { executed = true; });
+
+  EXPECT_TRUE(wait_for_true(executed));
+}
+
+TEST_F(DebounceTest, CancelWaitsForRunningCallback) {
+  std::promise<void> release;
+  auto gate = release.get_future().share();
+  std::atomic<bool> started{false};
+  std::atomic<bool> finished{false};
+
+  Debounce::debounce("inflight_tag", 0ms, [&]() -> void {
+    started = true;
+    gate.wait();
+    finished = true;
+  });
+  ASSERT_TRUE(wait_for_true(started));
+
+  std::atomic<bool> cancel_returned{false};
+  bool finished_when_cancel_returned = false;
+  std::thread canceller([&]() -> void {
+    Debounce::cancel("inflight_tag");
+    finished_when_cancel_returned = finished;
+    cancel_returned = true;
+  });
+
+  std::this_thread::sleep_for(100ms);
+  EXPECT_FALSE(cancel_returned) << "cancel must block while the callback runs";
+
+  release.set_value();
+  canceller.join();
+  EXPECT_TRUE(finished_when_cancel_returned)
+      << "cancel must return only after the callback finished";
+}
+
+TEST_F(DebounceTest, CancelFromInsideCallbackDoesNotBlock) {
+  std::atomic<bool> completed{false};
+
+  Debounce::debounce("self_cancel_tag", 0ms, [&]() -> void {
+    Debounce::cancel("self_cancel_tag");
+    completed = true;
+  });
+
+  EXPECT_TRUE(wait_for_true(completed))
+      << "cancel from inside the callback must not deadlock";
+}
+
+TEST_F(DebounceTest, RescheduleFromInsideCallbackRunsAgain) {
+  std::atomic<int> run_count{0};
+  std::function<void()> callback;
+  callback = [&]() -> void {
+    if (++run_count == 1) {
+      Debounce::debounce("reschedule_tag", 10ms, callback);
+    }
+  };
+
+  Debounce::debounce("reschedule_tag", 0ms, callback);
+
+  EXPECT_TRUE(wait_for_count(run_count, 2));
+}
+
+TEST_F(DebounceTest, IsPendingTrueWhileCallbackRuns) {
+  std::promise<void> release;
+  auto gate = release.get_future().share();
+  std::atomic<bool> started{false};
+
+  Debounce::debounce("running_tag", 0ms, [&]() -> void {
+    started = true;
+    gate.wait();
+  });
+  ASSERT_TRUE(wait_for_true(started));
+
+  EXPECT_TRUE(Debounce::is_pending("running_tag"))
+      << "An operation whose callback is executing is still pending";
+
+  release.set_value();
+  Debounce::cancel("running_tag");  // waits for the callback to finish
+  EXPECT_FALSE(Debounce::is_pending("running_tag"));
+}
+
+TEST_F(DebounceTest, ThrowingCallbackReachesErrorHandler) {
+  std::promise<std::exception_ptr> caught;
+  cppdebounce::set_error_handler([&](const std::exception_ptr& error) -> void {
+    caught.set_value(error);
+  });
+
+  Debounce::debounce("throw_tag", 0ms,
+                     []() -> void { throw std::runtime_error("boom"); });
+
+  auto error = caught.get_future();
+  ASSERT_EQ(error.wait_for(K_SYNC_TIMEOUT), std::future_status::ready);
+  EXPECT_THROW(std::rethrow_exception(error.get()), std::runtime_error);
 }
 
 TEST_F(DebounceTest, ConcurrentExpiryAndRescheduleDoesNotDeadlock) {
