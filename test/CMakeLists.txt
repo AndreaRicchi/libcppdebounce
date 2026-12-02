@@ -11,6 +11,10 @@ FetchContent_Declare(
 set(gtest_force_shared_crt
     ON
     CACHE BOOL "" FORCE)
+# GoogleTest is a test-only dependency: keep it out of this project's install
+set(INSTALL_GTEST
+    OFF
+    CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../cmake")
