@@ -47,26 +47,31 @@ TEST_F(ThrottleTest, ExecutesOnExecuteImmediately) {
 }
 
 TEST_F(ThrottleTest, UnthrottlesAfterDuration) {
-  Throttle::throttle("tag_time", 100ms, [] {}, nullptr);
+  const auto start = std::chrono::steady_clock::now();
+  Throttle::throttle("tag_time", 100ms, []() -> void {}, nullptr);
 
-  EXPECT_TRUE(Throttle::throttle("tag_time", 100ms, [] {}, nullptr));
+  EXPECT_TRUE(Throttle::throttle("tag_time", 100ms, []() -> void {}, nullptr));
 
-  std::this_thread::sleep_for(150ms);
+  ASSERT_TRUE(wait_for_condition(
+      []() -> bool { return !Throttle::is_active("tag_time"); }));
+  EXPECT_GE(std::chrono::steady_clock::now() - start, 100ms);
 
-  bool throttled = Throttle::throttle("tag_time", 100ms, [] {}, nullptr);
+  bool throttled =
+      Throttle::throttle("tag_time", 100ms, []() -> void {}, nullptr);
   EXPECT_FALSE(throttled) << "Should be unthrottled after duration expires";
 }
 
 TEST_F(ThrottleTest, RunsOnAfterCallback) {
   std::atomic<bool> after_called{false};
 
-  Throttle::throttle("tag_after", 100ms, [] {}, [&] { after_called = true; });
+  Throttle::throttle(
+      "tag_after", 100ms, []() -> void {},
+      [&]() -> void { after_called = true; });
 
   EXPECT_FALSE(after_called);
 
-  std::this_thread::sleep_for(150ms);
-
-  EXPECT_TRUE(after_called) << "onAfter should be called after timeout";
+  EXPECT_TRUE(wait_for_true(after_called))
+      << "onAfter should be called after timeout";
 }
 
 TEST_F(ThrottleTest, CancelFreesTagImmediately) {
@@ -84,13 +89,13 @@ TEST_F(ThrottleTest, CancelDoesNotRunOnAfter) {
   std::atomic<bool> after_called{false};
 
   Throttle::throttle(
-      "tag_no_after", 500ms, [] {}, [&] { after_called = true; });
+      "tag_no_after", 100ms, []() -> void {},
+      [&]() -> void { after_called = true; });
 
-  Throttle::cancel("tag_no_after");
+  EXPECT_TRUE(Throttle::cancel("tag_no_after"));
 
-  // Wait longer than duration to ensure thread woke up and finished
-  std::this_thread::sleep_for(600ms);
-
+  // Wait well past the window: a cancelled on_after must never run.
+  std::this_thread::sleep_for(250ms);
   EXPECT_FALSE(after_called) << "onAfter should NOT run if cancelled manually";
 }
 

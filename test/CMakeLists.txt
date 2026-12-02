@@ -41,4 +41,11 @@ add_gtest(throttle_test)
 add_gtest(debounce_test)
 add_gtest(scheduler_test)
 
+# Plain executable: exits with operations still pending. Fails on a crash or a
+# sanitizer report during static destruction.
+add_executable(exit_with_pending_test exit_with_pending_test.cpp)
+target_link_libraries(exit_with_pending_test PRIVATE cppdebounce::cppdebounce)
+target_compile_features(exit_with_pending_test PRIVATE cxx_std_17)
+add_test(NAME exit_with_pending_test COMMAND exit_with_pending_test)
+
 add_folders(Test)
