@@ -27,6 +27,9 @@ if(PROJECT_IS_TOP_LEVEL)
 endif()
 add_custom_target(run-tests)
 
+# Seconds before ctest kills a test: a deadlock must fail, not hang the run
+set(test_timeout 60)
+
 function(add_gtest NAME)
   add_executable("${NAME}" "${NAME}.cpp")
   target_link_libraries("${NAME}" PRIVATE cppdebounce::cppdebounce
@@ -38,7 +41,10 @@ function(add_gtest NAME)
     VERBATIM)
   add_dependencies("run_${NAME}" "${NAME}")
   add_dependencies(run-tests "run_${NAME}")
-  gtest_discover_tests("${NAME}")
+  gtest_discover_tests(
+    "${NAME}"
+    PROPERTIES
+    TIMEOUT ${test_timeout})
 endfunction()
 
 add_gtest(throttle_test)
@@ -51,5 +57,6 @@ add_executable(exit_with_pending_test exit_with_pending_test.cpp)
 target_link_libraries(exit_with_pending_test PRIVATE cppdebounce::cppdebounce)
 target_compile_features(exit_with_pending_test PRIVATE cxx_std_17)
 add_test(NAME exit_with_pending_test COMMAND exit_with_pending_test)
+set_tests_properties(exit_with_pending_test PROPERTIES TIMEOUT ${test_timeout})
 
 add_folders(Test)
